@@ -1,0 +1,15 @@
+{
+  "name": "ask-every-supplier",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "One question, several suppliers, one answer. The demo from the episode.",
+  "scripts": {
+    "start": "node start.mjs",
+    "test": "node --test --test-concurrency=1 test.mjs"
+  },
+  "dependencies": {
+    "embedded-postgres": "^19.0.0-beta.20",
+    "pg": "^8.23.1"
+  }
+}
