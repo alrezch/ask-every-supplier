@@ -1,0 +1,18 @@
+# Level 2 and 3, on a Linux server: /etc/systemd/system/worker.service
+# Keeps one worker alive. If it stops for any reason, it is started again after 30 seconds.
+[Unit]
+Description=Ask every supplier: worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=worker
+WorkingDirectory=/opt/ask-every-supplier
+# DATABASE_URL and SUPPLIERS_URL (level 2), or SITE_URL, WORKER_SECRET and SUPPLIERS_URL (level 3). Readable by root only.
+EnvironmentFile=/etc/worker.env
+ExecStart=/usr/bin/node worker.mjs
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

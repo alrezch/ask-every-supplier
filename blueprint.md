@@ -12,6 +12,15 @@ Answer these before you write any code. If you can fill the last column, you can
 | 6 | **The language.** What makes two answers the same thing? What do you show when unsure? | Model and version; "probable" if the version is missing | Price per room or per guest; marked if unclear | |
 | 7 | **The hand.** Which step always belongs to a person? | Ordering | Signing the contract | |
 
+## Two more, to put it to work
+
+| | Question | Camera workshop | Event planner | **Yours** |
+|---|---|---|---|---|
+| 8 | **The wake-up.** How long can the answer wait, and what catches it if the first call is missed? | Minutes: a bell, and a slow round behind it | A day: a clock, twice a day | |
+| 9 | **The home.** If this stops tonight, who notices, and what starts it again? | One small server that restarts the worker | The planner's own computer | |
+
+How to do each of them: [DEPLOY.md](DEPLOY.md).
+
 ## Is it worth building?
 
 Times per week × minutes each time = minutes you could get back. Compare a few months of that with the time to build it **and** to look after it. Once a week for five minutes is not worth it.

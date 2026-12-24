@@ -4,7 +4,8 @@ export const LEASE_SECONDS = Number(process.env.LEASE_SECONDS ?? 90);
 export const MAX_ATTEMPTS = 3;
 
 export async function ask(db, { camera, part }) {
-  const { rows } = await db.query("insert into jobs (camera, part) values ($1, $2) returning id", [camera, part]);
+  // The knock: a listening worker wakes at once. If nobody listens, the row is still there.
+  const { rows } = await db.query("with j as (insert into jobs (camera, part) values ($1, $2) returning id) select id, pg_notify('jobs', id::text) from j", [camera, part]);
   return Number(rows[0].id);
 }
 

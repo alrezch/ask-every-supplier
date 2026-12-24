@@ -13,6 +13,8 @@ You need Node 22 or newer. Postgres comes with it.
 
 **Make it yours:** answer the seven questions in [blueprint.md](blueprint.md), then start with `doors.mjs`. The loan in `queue.mjs` must be longer than your slowest honest job.
 
+**Put it to work:** [DEPLOY.md](DEPLOY.md) shows when the worker can wake up, and three places where the system can live.
+
 **This is a teaching demo.** It runs on your own computer and has no login. Add sign-in, HTTPS and backups before real people use it.
 
 The workshop and the suppliers are invented. MIT license: use it, change it, sell what you build with it.

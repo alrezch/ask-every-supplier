@@ -1,12 +1,21 @@
 // What people touch. It never asks a supplier itself.
 import fs from "node:fs";
 import http from "node:http";
-import { ask } from "./queue.mjs";
+import { timingSafeEqual } from "node:crypto";
+import { pathToFileURL } from "node:url";
+import { connect, createTables } from "./db.mjs";
+import { ask, finish, giveBack, take } from "./queue.mjs";
 
-const body = async (req) => { let s = ""; for await (const c of req) { s += c; if (s.length > 10_000) throw new Error("too long"); } return JSON.parse(s || "{}"); };
+const body = async (req, most = 10_000) => { let s = ""; for await (const c of req) { s += c; if (s.length > most) throw new Error("too long"); } return JSON.parse(s || "{}"); };
 const text = (v) => typeof v === "string" && v.trim().length > 0 && v.length <= 200;
 
-export function startWeb(db, { port = 4401 } = {}) {
+/** A worker in another place shows a long shared secret. Without one set, that entrance stays closed. */
+const known = (req, secret) => {
+  const given = Buffer.from(req.headers.authorization ?? ""), expected = Buffer.from(`Bearer ${secret}`);
+  return secret?.length >= 32 && given.length === expected.length && timingSafeEqual(given, expected);
+};
+
+export function startWeb(db, { port = 4401, host = "127.0.0.1", secret = process.env.WORKER_SECRET } = {}) {
   const server = http.createServer(async (req, res) => {
     const send = (code, data) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(data));
     try {
@@ -17,6 +26,20 @@ export function startWeb(db, { port = 4401 } = {}) {
         const { camera, part } = await body(req);
         if (!text(camera) || !text(part)) return send(400, { error: "camera and part are needed" });
         return send(202, { id: await ask(db, { camera, part }), status: "waiting" }); // accepted, not finished
+      }
+
+      // A worker that lives somewhere else. It always calls us, so its own machine needs no open door.
+      if (req.method === "POST" && path.startsWith("/worker/")) {
+        if (!known(req, secret)) return send(401, { error: "not allowed" });
+        if (path === "/worker/next") return send(200, { job: await take(db) });
+        const job = { id: Number(path.match(/^\/worker\/jobs\/(\d{1,15})$/)?.[1]) };
+        if (!job.id) return send(404, { error: "not found" });
+        const { attempt, answer } = await body(req, 1_000_000);
+        if (!Number.isSafeInteger(attempt) || (answer && !Array.isArray(answer.found))) return send(400, { error: "attempt and answer are needed" });
+        job.attempt = attempt;
+        if (!answer) return await giveBack(db, job), send(200, { saved: false });
+        const saved = await finish(db, job, answer);
+        return send(saved ? 200 : 409, { saved });
       }
 
       const id = path.match(/^\/questions\/(\d{1,15})$/)?.[1];
@@ -43,5 +66,12 @@ export function startWeb(db, { port = 4401 } = {}) {
       if (!res.headersSent) send(error instanceof SyntaxError ? 400 : 500, { error: "something went wrong" });
     }
   });
-  return new Promise((ok) => server.listen(port, "127.0.0.1", () => ok({ url: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) })));
+  return new Promise((ok) => server.listen(port, host, () => ok({ url: `http://${host}:${server.address().port}`, stop: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) })));
+}
+
+// The website alone: DATABASE_URL=… node web.mjs
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const db = connect(process.env.DATABASE_URL);
+  await createTables(db);
+  console.log(`website: ${(await startWeb(db, { port: Number(process.env.PORT ?? 4401), host: process.env.HOST })).url}`);
 }

@@ -1,0 +1,6 @@
+# Level 1, the clock. Add these lines with: crontab -e
+# Every 15 minutes, in working hours, Monday to Friday: do what waits, then stop.
+*/15 9-17 * * 1-5  cd "$HOME/ask-every-supplier" && DATABASE_URL="postgres://…" SUPPLIERS_URL="https://…" node worker.mjs --once >> worker.log 2>&1
+# Level 2, every night at 3: copy the table to a file. Then copy that file to another place.
+# (In a crontab, a percent sign needs a backslash.)
+0 3 * * *  pg_dump "postgres://…" > "$HOME/backup-$(date +\%u).sql"

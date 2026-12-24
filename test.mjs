@@ -9,13 +9,14 @@ import { compare } from "./match.mjs";
 import { ask, finish, take } from "./queue.mjs";
 import { startSuppliers } from "./suppliers.mjs";
 import { startWeb } from "./web.mjs";
-import { answer, work } from "./worker.mjs";
+import { answer, remote, work } from "./worker.mjs";
 
 const Q = { camera: "Halmar HX-35 II", part: "Shutter curtain" }, dir = `${import.meta.dirname}/.data-test`;
+const SECRET = "a-long-secret-only-for-these-tests-123456";
 const PORT = Number(process.env.TEST_PORT ?? 54339);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), quiet = () => {};
 let database, db, suppliers, web, list;
-before(async () => { fs.rmSync(dir, { recursive: true, force: true }); database = await startDatabase({ port: PORT, dir }); db = connect(database.url); await createTables(db); suppliers = await startSuppliers({ port: PORT + 1, apiDelay: 20, pageDelay: 40 }); web = await startWeb(db, { port: 0 }); list = doors(suppliers.url, 1500); });
+before(async () => { fs.rmSync(dir, { recursive: true, force: true }); database = await startDatabase({ port: PORT, dir }); db = connect(database.url); await createTables(db); suppliers = await startSuppliers({ port: PORT + 1, apiDelay: 20, pageDelay: 40 }); web = await startWeb(db, { port: 0, secret: SECRET }); list = doors(suppliers.url, 1500); });
 after(async () => { await web.stop(); await suppliers.stop(); await db.end(); await database.stop(); fs.rmSync(dir, { recursive: true, force: true }); });
 beforeEach(async () => { await db.query("truncate jobs, orders restart identity"); Object.assign(suppliers.state, { apiDelay: 20, pageDelay: 40, failNext: 0 }); });
 const row = async (id) => (await db.query("select * from jobs where id = $1", [id])).rows[0];
@@ -89,4 +90,36 @@ test("pressing Order twice buys once", async () => {
   const both = await Promise.all([press(), press()]); assert.deepEqual(both.map((r) => r.status).sort(), [200, 201]);
   assert.equal((await db.query("select count(*)::int n from orders")).rows[0].n, 1);
   assert.equal((await post("/orders", { key: "press-1", question: id, sku: "A-2201" })).status, 409);
+});
+const start = (args, env) => { const w = spawn(process.execPath, [`${import.meta.dirname}/worker.mjs`, ...args], { env: { ...process.env, DATABASE_URL: "", SUPPLIERS_URL: suppliers.url, ...env }, stdio: "ignore" }); w.gone = new Promise((r) => w.on("exit", r)); return w; };
+const until = async (id, status, ms = 8000) => { const t = performance.now(); while ((await row(id)).status !== status) { assert.ok(performance.now() - t < ms, `not ${status} in time`); await sleep(20); } return performance.now() - t; };
+const listening = async () => { for (let i = 0; i < 100; i++) { if ((await db.query("select 1 from pg_stat_activity where query = 'listen jobs'")).rowCount) return; await sleep(50); } assert.fail("nobody listens"); };
+test("the clock: it does everything that waits, then stops by itself", async () => {
+  const ids = [await ask(db, Q), await ask(db, Q), await ask(db, Q)];
+  assert.equal(await start(["--once"], { DATABASE_URL: database.url }).gone, 0);
+  for (const id of ids) assert.equal((await row(id)).status, "done");
+});
+test("two rounds of the clock that overlap never do a job twice", async () => {
+  for (let i = 0; i < 6; i++) await ask(db, Q);
+  await Promise.all([1, 2].map(() => start(["--once"], { DATABASE_URL: database.url }).gone));
+  assert.deepEqual((await db.query("select status, attempt, count(*)::int n from jobs group by 1, 2")).rows, [{ status: "done", attempt: 1, n: 6 }]);
+});
+test("the bell: a sleeping worker wakes when the line is written", async () => {
+  const w = start(["--listen"], { DATABASE_URL: database.url, IDLE_SECONDS: "60" });
+  try { await listening(); await sleep(400); await until(await ask(db, Q), "done", 5000); } finally { w.kill("SIGKILL"); await w.gone; }
+});
+test("the bell can be missed: the slow round still finds the job", async () => {
+  const w = start(["--listen"], { DATABASE_URL: database.url, IDLE_SECONDS: "2" });
+  try { await listening(); await sleep(400); const { rows } = await db.query("insert into jobs (camera, part) values ($1, $2) returning id", [Q.camera, Q.part]); await until(rows[0].id, "done", 6000); } finally { w.kill("SIGKILL"); await w.gone; }
+});
+test("a worker on another machine needs only the website and the secret", async () => {
+  const id = await ask(db, Q);
+  assert.equal(await start(["--once"], { SITE_URL: web.url, WORKER_SECRET: SECRET }).gone, 0);
+  assert.equal((await row(id)).status, "done"); assert.equal((await row(id)).answer.found.length, 3);
+});
+test("without the secret nothing is lent, and a late answer from far away is refused too", async () => {
+  const id = await ask(db, Q); await assert.rejects(remote(web.url, "wrong").take(), /401/); assert.equal((await row(id)).status, "waiting");
+  const far = remote(web.url, SECRET), slow = await far.take(); await db.query("update jobs set taken_at = now() - interval '2 minutes'");
+  const fresh = await far.take(); assert.equal(fresh.attempt, 2);
+  assert.equal(await far.finish(slow, { found: [] }), false); assert.equal(await far.finish(fresh, { found: [] }), true);
 });

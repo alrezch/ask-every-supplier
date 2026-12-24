@@ -1,0 +1,18 @@
+# Level 2, on a Linux server: /etc/systemd/system/website.service
+# Keeps the website alive. If it stops for any reason, it is started again after 5 seconds.
+[Unit]
+Description=Ask every supplier: website
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=worker
+WorkingDirectory=/opt/ask-every-supplier
+# DATABASE_URL, and WORKER_SECRET if a worker lives on another machine. Readable by root only.
+EnvironmentFile=/etc/website.env
+ExecStart=/usr/bin/node web.mjs
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
